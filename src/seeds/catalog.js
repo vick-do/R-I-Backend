@@ -33,9 +33,13 @@ const VENTURE_SUPPORT_CARDS = [
 const programs = [
   { pageKey: 'overview', name: 'Overview', category: 'container', isReportable: false },
 
-  { pageKey: 'ai-startup-lab', name: 'AI Startup Lab', category: 'lab',
+  { pageKey: 'ai-startup-lab', name: 'AI Startup Program', category: 'lab',
+    // `learners_total`, so its headcount counts toward the Overview's
+    // "Total number of people trained". The 1,029 recorded for 2026 was given by
+    // the R&I team on 2026-12-07, since the AI Startup 2026 tab shows #REF!
+    // until its IMPORTRANGE is reconnected.
     metricKeys: [
-      'people_trained',
+      'learners_total',
       'satisfaction_general', 'satisfaction_team', 'satisfaction',
       'skill_confidence_before', 'skill_confidence_after',
     ], allowsManualEntry: false,
@@ -63,7 +67,7 @@ const programs = [
    * hiding part of what a page actually recorded would be a different thing
    * entirely.
    */
-  { pageKey: 'mest-x', name: 'MEST X', category: 'container', isReportable: false,
+  { pageKey: 'mest-x', name: 'MESTx', category: 'container', isReportable: false,
     headlineMetricKeys: ['enterprises_total', 'jobs_created', 'educators_trained', 'partnerships', 'revenue'],
     description: 'Scaling impact through partnerships. A suite of collaborative programmes delivered with global partners to expand access to digital skills, entrepreneurial training and startup acceleration across Africa.' },
 
@@ -157,6 +161,10 @@ const SOCIAL_DIMS = ['platform', 'channel', 'post_type'];
 const metrics = [
   // ---- People -------------------------------------------------------------
   /**
+   * Retired on 2026-12-07: at the user's request the AI Startup Lab now reports
+   * `learners_total`, so its headcount counts toward the organisation total.
+   * Kept so the superseded fact still resolves.
+   *
    * A placeholder headcount, typed in rather than imported.
    *
    * The AI Startup Lab sheet states satisfaction and skill confidence but no
@@ -174,9 +182,9 @@ const metrics = [
     aliases: ['People trained', 'Number of people trained'],
   },
   {
-    key: 'learners_total', displayOrder: 10, label: 'Learners trained', category: 'people',
+    key: 'learners_total', displayOrder: 10, label: 'Total number of people trained', category: 'people',
     unit: 'count', aggregation: 'sum', rollsUpToOrgTotal: true,
-    headlineOrder: 1, headlineLabel: 'Total no. of people trained',
+    headlineOrder: 1, headlineLabel: 'Total number of people trained',
     allowedDimensions: PEOPLE_DIMS,
     aliases: ['Total Learners', 'Total learners', 'Total no of ppl', 'Total Number of Learners',
       'Total no of people trained', 'Learners', 'Total'],
@@ -322,7 +330,8 @@ const metrics = [
   {
     key: 'venture_acceleration', displayOrder: 70, label: 'Venture acceleration impact',
     category: 'enterprise', unit: 'percent', aggregation: 'avg', rollsUpToOrgTotal: true,
-    headlineOrder: 7, headlineLabel: 'Venture acceleration impact',
+    // Off the Overview headline row: no programme records it and its definition
+    // is unconfirmed. Restore `headlineOrder: 7` to bring the tile back.
     description:
       'Share of accelerated ventures meeting their growth milestone. DEFINITION TO CONFIRM — the previous dashboard quoted "82% growth" in one place and "88% graduation rate" in another for the same named figure.',
     allowedDimensions: ['sector', 'enterprise_stage'],
@@ -438,6 +447,8 @@ const metrics = [
   },
   {
     key: 'impressions', displayOrder: 110, label: 'Impressions', category: 'social', unit: 'count', aggregation: 'sum',
+    // On the Overview headline row, in the slot venture acceleration held.
+    headlineOrder: 7, headlineLabel: 'Impressions',
     allowedDimensions: SOCIAL_DIMS,
     aliases: ['Total Impression', 'Total Impressions', 'Impressions', 'Impression'],
   },
