@@ -5,6 +5,9 @@ const Metric = require('../models/Metric.model');
 const Program = require('../models/Program.model');
 const { buildDimensionFields, signatureKey, slugifyName } = require('../utils/dimensions');
 const { buildPeriod } = require('../utils/period');
+const { collapsePeriods } = require('../utils/collapsePeriods');
+const { mergeTargets, remapMetric } = require('../utils/metricMerge');
+const { completeBreakdowns } = require('./breakdowns.service');
 const audit = require('./audit.service');
 const catalogCache = require('./catalog.cache');
 const { memo, invalidate } = require('../utils/memo');
@@ -334,50 +337,6 @@ async function resolveTotalCore({ programIds, metric, periodType, year, from, to
 }
 
 /**
- * Collapses the period axis inside one bucket.
- *
- * A programme may hold BOTH an all-time figure and periodic ones for the same
- * metric and breakdown — Grow records its gender split all-time and again for
- * each year. Adding those together double-counts in exactly the way mixing
- * dimension signatures does: it reported 1,202 women against a programme of
- * 793 people.
- *
- * So the all-time reading wins wherever it exists, and periodic figures are
- * summed only when it does not. Callers that pin a year never reach this —
- * their match already restricts the period.
- *
- * `bucketOf` names the group within which the rule applies; `rowKey` names one
- * coordinate inside it.
- */
-function collapsePeriods(rows, bucketOf, rowKey) {
-  const hasAllTime = new Set();
-  for (const row of rows) {
-    if (row._id.periodType === 'all_time') hasAllTime.add(bucketOf(row));
-  }
-
-  const merged = new Map();
-  for (const row of rows) {
-    const bucket = bucketOf(row);
-    if (hasAllTime.has(bucket) && row._id.periodType !== 'all_time') continue;
-
-    const key = `${bucket}::${rowKey(row)}`;
-    const existing = merged.get(key);
-
-    if (!existing) {
-      merged.set(key, { ...row, _id: { ...row._id } });
-      continue;
-    }
-
-    const count = existing.count + row.count;
-    existing.avg = (existing.avg * existing.count + row.avg * row.count) / count;
-    existing.sum += row.sum;
-    existing.count = count;
-  }
-
-  return [...merged.values()];
-}
-
-/**
  * One figure per programme for each metric, combined into an organisation total.
  *
  * Each programme contributes exactly one number per metric: its recorded total
@@ -413,12 +372,18 @@ async function rollUp({ programs, metrics, year, from, to }) {
   const programIds = programs.map((p) => p._id);
   const programById = new Map(programs.map((p) => [String(p._id), p]));
 
+  // Metrics read as one of these are fetched with them and counted under it —
+  // employees hired under jobs created — see `Metric.reportAs`.
+  const merges = mergeTargets(await catalogCache.metrics(), metrics);
+
   // One pass over every requested metric across every reportable programme.
   const rawRows = await Fact.aggregate([
     {
       $match: {
         isCurrent: true,
-        metric: { $in: metrics.map((m) => m._id) },
+        metric: {
+          $in: [...metrics.map((m) => m._id), ...[...merges.keys()].map((id) => new mongoose.Types.ObjectId(id))],
+        },
         program: { $in: programIds },
         ...periodFilter({ year, from, to }),
       },
@@ -439,7 +404,7 @@ async function rollUp({ programs, metrics, year, from, to }) {
   ]);
 
   const rows = collapsePeriods(
-    rawRows,
+    remapMetric(rawRows, merges),
     (r) => `${r._id.metric}::${r._id.program}::${signatureKey(r._id.signature ?? [])}`,
     () => ''
   );
@@ -578,11 +543,13 @@ async function programSummary(options) {
     options.programIds ?? (await resolveProgramIds(options.programId, { includeDescendants: options.includeDescendants }));
 
   // Keyed by exactly what the answer depends on.
-  const key = `summary::${programIds.map(String).sort().join(',')}::${options.year ?? 'all'}`;
+  // The curation is part of the key: two pages over the same programmes can
+  // ask for different panels.
+  const key = `summary::${programIds.map(String).sort().join(',')}::${options.year ?? 'all'}::${JSON.stringify(options.show ?? null)}`;
   return memo(key, SUMMARY_TTL_MS, () => computeProgramSummary({ ...options, programIds }));
 }
 
-async function computeProgramSummary({ programIds, includeDescendants = false, year }) {
+async function computeProgramSummary({ programIds, includeDescendants = false, year, show = null }) {
   const baseMatch = { isCurrent: true, program: { $in: programIds }, ...periodFilter({ year }) };
 
   /**
@@ -600,14 +567,33 @@ async function computeProgramSummary({ programIds, includeDescendants = false, y
    * combined facts, which is right — a breakdown is whatever was recorded on
    * that axis, and the coverage note says when it falls short of the headline.
    */
-  const reduction = (async () => {
-    // Both come from the catalog cache: they are read here, never written, and
-    // re-fetching them on every page was most of the page's round trips.
-    const [allPrograms, allMetrics] = await Promise.all([catalogCache.programs(), catalogCache.metrics()]);
-    const wanted = new Set(programIds.map(String));
-    const holders = allPrograms.filter((p) => wanted.has(String(p._id)) && p.isReportable && !p.isArchived);
-    return rollUp({ programs: holders, metrics: allMetrics, year });
-  })();
+  // Both come from the catalog cache: they are read here, never written, and
+  // re-fetching them on every page was most of the page's round trips.
+  const [allPrograms, allMetrics] = await Promise.all([catalogCache.programs(), catalogCache.metrics()]);
+  const wanted = new Set(programIds.map(String));
+  const holders = allPrograms.filter((p) => wanted.has(String(p._id)) && p.isReportable && !p.isArchived);
+  const merges = mergeTargets(allMetrics, allMetrics);
+
+  const reduction = rollUp({ programs: holders, metrics: allMetrics, year });
+
+  /**
+   * A curated page's panels, each built to add up to its card — see
+   * breakdowns.service. Runs after the reduction, which it reads its
+   * per-programme figures from.
+   */
+  const curation = show
+    ? reduction.then((rolled) =>
+        completeBreakdowns({
+          holders,
+          allPrograms,
+          metrics: allMetrics.filter((m) => show[m.key]),
+          axes: show,
+          rolled,
+          merges,
+          year,
+        })
+      )
+    : Promise.resolve(null);
 
   // Two pipelines compute the whole page.
   //
@@ -619,8 +605,9 @@ async function computeProgramSummary({ programIds, includeDescendants = false, y
   // The reduction reads the same facts as the two pipelines below, so it runs
   // beside them rather than after them — on a hosted database the round trip
   // costs more than the query.
-  const [rolled, rawCombined, monthly] = await Promise.all([
+  const [rolled, curated, rawCombined, monthly] = await Promise.all([
     reduction,
+    curation,
     Fact.aggregate([
       { $match: baseMatch },
       {
@@ -658,7 +645,7 @@ async function computeProgramSummary({ programIds, includeDescendants = false, y
   ]);
 
   const combined = collapsePeriods(
-    rawCombined,
+    remapMetric(rawCombined, merges),
     (r) => `${r._id.metric}::${signatureKey(r._id.signature ?? [])}`,
     (r) => JSON.stringify(r._id.dimensions ?? {})
   );
@@ -668,7 +655,8 @@ async function computeProgramSummary({ programIds, includeDescendants = false, y
   const metricIds = new Set(combined.map((row) => String(row._id.metric)));
   // displayOrder decides which figure leads the page and is charted by default;
   // the cache already holds them in that order.
-  const metrics = (await catalogCache.metrics()).filter((m) => metricIds.has(String(m._id)));
+  const metrics = allMetrics.filter((m) => metricIds.has(String(m._id)));
+  const monthlyRows = remapMetric(monthly, merges);
 
   /** Rows for one metric, bucketed by signature key. */
   const bucket = (rows, metricId) => {
@@ -695,7 +683,7 @@ async function computeProgramSummary({ programIds, includeDescendants = false, y
   return {
     metrics: metrics.map((metric) => {
       const buckets = bucket(combined, metric._id);
-      const monthlyBuckets = bucket(monthly, metric._id);
+      const monthlyBuckets = bucket(monthlyRows, metric._id);
 
       // One and two-dimension breakdowns are both shown. Restricting this to a
       // single dimension hid most of what Grow records: its cohorts only ever
@@ -744,12 +732,18 @@ async function computeProgramSummary({ programIds, includeDescendants = false, y
         // How many programmes stand behind the figure, so a roll-up page can
         // say so rather than reading as one programme's number.
         programCount: contributions.length,
-        breakdowns: shownBreakdowns.map((b) => ({
-          dimension: b.signature[0],
-          dimensions: b.signature,
-          rows: b.rows.map((r) => toRow(r, metric)).sort((a, x) => x.value - a.value),
-        })),
-        trend: trendBucket
+        // A curated page shows exactly the panels it names, completed; a
+        // metric it does not name shows none.
+        breakdowns: curated
+          ? curated.get(metric.key) ?? []
+          : shownBreakdowns.map((b) => ({
+              dimension: b.signature[0],
+              dimensions: b.signature,
+              rows: b.rows.map((r) => toRow(r, metric)).sort((a, x) => x.value - a.value),
+            })),
+        // A curated page shows only the panels it names, and an over-time
+        // chart is not one of them (R&I feedback, 2026-12-14).
+        trend: trendBucket && !curated
           ? {
               groupBy: trendBucket.signature[0] ?? null,
               rows: trendBucket.rows.map((r) => toRow(r, metric)),

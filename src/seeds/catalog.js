@@ -24,16 +24,32 @@
  * different set of cards on every page. A programme that has not reported one
  * of them shows it empty, which is itself worth knowing.
  */
+// Employees hired is not among them: it is read as Jobs created (see
+// `employees_hired.reportAs`), so the jobs card already counts it.
 const VENTURE_SUPPORT_CARDS = [
   'enterprises_total', 'jobs_created', 'edtech_learners_impacted', 'educators_trained',
-  'users_reached', 'institutions_reached', 'employees_hired', 'partnerships',
+  'users_reached', 'institutions_reached', 'partnerships',
   'revenue', 'monthly_revenue',
 ];
+
+/**
+ * The enterprise panels a Venture Support roll-up shows, each built to add up
+ * to the enterprises card (R&I feedback, 2026-12-14): gender, where every
+ * enterprise a programme does not split by gender is "Not disclosed"; and
+ * sector, where the rest are "Information not available". Region, district,
+ * cohort, open source, product stage and status are left off, because no
+ * page could make them add up without inventing most of the answer.
+ */
+const ENTERPRISE_PANELS = ['gender', 'programme', 'sector'];
 
 const programs = [
   { pageKey: 'overview', name: 'Overview', category: 'container', isReportable: false },
 
   { pageKey: 'ai-startup-lab', name: 'AI Startup Program', category: 'lab',
+    // Its 1,029 are recorded by profession (EIT 1,000, AI Startup 29) and by
+    // gender (14 men and 15 women in the AI Startup cohort; EIT's 1,000 are not
+    // split by gender, so they are recorded as not disclosed) — see
+    // scripts/set-ai-startup-splits.js.
     // `learners_total`, so its headcount counts toward the Overview's
     // "Total number of people trained". The 1,029 recorded for 2026 was given by
     // the R&I team on 2026-12-07, since the AI Startup 2026 tab shows #REF!
@@ -67,39 +83,93 @@ const programs = [
    * hiding part of what a page actually recorded would be a different thing
    * entirely.
    */
+  //
+  // The five, and the panels behind them, as the R&I team set them on
+  // 2026-12-14. Every panel adds up to its card.
   { pageKey: 'mest-x', name: 'MESTx', category: 'container', isReportable: false,
-    headlineMetricKeys: ['enterprises_total', 'jobs_created', 'educators_trained', 'partnerships', 'revenue'],
+    headlineMetricKeys: ['learners_total', 'jobs_created', 'enterprises_total', 'edtech_learners_impacted', 'impressions'],
+    cardLabels: { impressions: 'EdTech Advocacy Impressions' },
+    breakdowns: {
+      show: {
+        learners_total: ['gender', 'profession'],
+        jobs_created: [],
+        enterprises_total: ['gender', 'venture_support_stage', 'sector'],
+        edtech_learners_impacted: [],
+        impressions: [],
+      },
+    },
     description: 'Scaling impact through partnerships. A suite of collaborative programmes delivered with global partners to expand access to digital skills, entrepreneurial training and startup acceleration across Africa.' },
 
-  { pageKey: 'digital-skills', name: 'Digital Skills', parent: 'mest-x', category: 'container', isReportable: false },
+  // Graduates and mothers enrolled stay recorded on the programme pages that
+  // hold them; the roll-up leads with people trained and jobs only.
+  { pageKey: 'digital-skills', name: 'Digital Skills', parent: 'mest-x', category: 'container', isReportable: false,
+    headlineMetricKeys: ['learners_total', 'jobs_created'],
+    breakdowns: { show: { learners_total: ['gender', 'profession'], jobs_created: [] } } },
   { pageKey: 'digital-skills-web3', name: 'Web3', parent: 'digital-skills', category: 'digital_skills',
-    metricKeys: ['learners_total'], allowsManualEntry: false },
+    metricKeys: ['learners_total'], allowsManualEntry: false, profession: { all: 'web3' } },
   { pageKey: 'digital-skills-pre-mest', name: 'Pre-Mest', parent: 'digital-skills', category: 'digital_skills',
     metricKeys: ['learners_total', 'graduates', 'graduation_rate'], allowsManualEntry: false,
+    // The sheet's "Software Development" track is the web development course.
+    // Its Soronko cohort is not a profession, so it keeps its own row, and the
+    // few learners the track split leaves out are "Not recorded".
+    profession: {
+      track: {
+        'software-development': 'web-development',
+        'web-development': 'web-development',
+        'digital-marketing': 'digital-marketing',
+        'soronko-cohort': 'soronko-cohort',
+      },
+    },
     description: 'Over 800 young people trained in web development and digital marketing across six regions of Ghana, half of them women. More than 750 secured dignified work, and some went on to MEST’s flagship programme.' },
   { pageKey: 'digital-skills-grow', name: 'GROW', parent: 'digital-skills', category: 'digital_skills',
     description: 'Ghana Remote and Online Work. Digital skills training for young people, mostly young women, run with Generation, the Mastercard Foundation and Soronko Academy.',
     // `graduates` sits beside `graduates_employed` because the cohort entry form
     // records a plain graduate count, which the summary sheet never stated.
-    metricKeys: ['learners_total', 'mothers', 'graduates', 'graduates_employed'] },
+    metricKeys: ['learners_total', 'mothers', 'graduates', 'graduates_employed'],
+    // The track split covers 2024 and 2025. What it leaves out is the 2026
+    // extension cohort, which is Digital Marketing at Plugin and Whizzy.
+    profession: {
+      track: { 'web-development': 'web-development', 'digital-marketing': 'digital-marketing' },
+      remainder: 'digital-marketing',
+    } },
   // Cohort-based training programmes with the same shape as the three above:
   // a roster of participants, a gender split, and employment outcomes.
   { pageKey: 'digital-skills-hospitality', name: 'Hospitality', parent: 'digital-skills', category: 'digital_skills',
     metricKeys: ['learners_total', 'graduates_employed'], allowsManualEntry: false,
+    profession: { all: 'hospitality' },
     description: 'Hospitality and tourism training. Figures are counted from the applicant roster, which states no totals of its own.' },
   // The page key stays `digital-skills-doulogic`: it is the address the URL and
   // every recorded figure's provenance point at, and the programme was seeded
   // under the old misspelling.
   { pageKey: 'digital-skills-doulogic', name: 'DIGILOGIC', parent: 'digital-skills', category: 'digital_skills',
-    metricKeys: ['learners_total'], allowsManualEntry: false,
+    metricKeys: ['learners_total'], allowsManualEntry: false, profession: { all: 'smart-logistics' },
     description: 'An EU-funded initiative connecting African and European startups and SMEs to co-create smart logistics solutions, built around ecosystem collaboration and cross-border innovation. The roster and the tally block in the source sheet disagree, so see Data quality.' },
 
+  // The roll-ups lead with the four (Venture Support) and three (Early stage)
+  // figures the R&I team named on 2026-12-14.
   { pageKey: 'venture-support', name: 'Venture Support', parent: 'mest-x', category: 'container', isReportable: false,
-    headlineMetricKeys: VENTURE_SUPPORT_CARDS },
+    headlineMetricKeys: ['enterprises_total', 'jobs_created', 'edtech_learners_impacted', 'revenue'],
+    breakdowns: {
+      show: {
+        enterprises_total: [...ENTERPRISE_PANELS, 'venture_support_stage'],
+        jobs_created: ['programme'],
+        edtech_learners_impacted: [],
+        revenue: ['hub'],
+      },
+    } },
   { pageKey: 'venture-support-early-stage', name: 'Early stage', parent: 'venture-support', category: 'container', isReportable: false,
-    headlineMetricKeys: VENTURE_SUPPORT_CARDS },
+    ventureStage: 'early',
+    headlineMetricKeys: ['enterprises_total', 'jobs_created', 'revenue'],
+    breakdowns: {
+      show: {
+        enterprises_total: ENTERPRISE_PANELS,
+        jobs_created: ['programme'],
+        revenue: ['hub'],
+      },
+    } },
   { pageKey: 'venture-support-usl', name: 'USL', parent: 'venture-support-early-stage', category: 'venture_support',
-    metricKeys: ['enterprises_total'], headlineMetricKeys: VENTURE_SUPPORT_CARDS },
+    metricKeys: ['enterprises_total'], headlineMetricKeys: VENTURE_SUPPORT_CARDS,
+    breakdowns: { hide: ['enterprises_total:venture_status'] } },
   { pageKey: 'venture-support-pre-mest', name: 'Pre Mest', parent: 'venture-support-early-stage', category: 'venture_support',
     metricKeys: ['enterprises_total'], isArchived: true },
   { pageKey: 'venture-support-undp', name: 'UNDP-YAI', parent: 'venture-support-early-stage', category: 'venture_support',
@@ -118,6 +188,7 @@ const programs = [
     metricKeys: ['enterprises_total', 'jobs_created'], headlineMetricKeys: VENTURE_SUPPORT_CARDS,
     description: 'A practical accelerator for early and growth-stage Ghanaian startups, run with the Mastercard Foundation: mentorship, business strategy and equity-free funding. Four of the 88 enterprises later transitioned into MEST Scale and appear in both rosters.' },
   { pageKey: 'venture-support-grow-stage', name: 'Growth stage', parent: 'venture-support', category: 'container', isReportable: false,
+    ventureStage: 'growth',
     headlineMetricKeys: VENTURE_SUPPORT_CARDS },
   /**
    * The ten Venture Support figures, and the six the fellowship reports that
@@ -185,7 +256,7 @@ const metrics = [
     key: 'learners_total', displayOrder: 10, label: 'Total number of people trained', category: 'people',
     unit: 'count', aggregation: 'sum', rollsUpToOrgTotal: true,
     headlineOrder: 1, headlineLabel: 'Total number of people trained',
-    allowedDimensions: PEOPLE_DIMS,
+    allowedDimensions: [...PEOPLE_DIMS, 'profession'],
     aliases: ['Total Learners', 'Total learners', 'Total no of ppl', 'Total Number of Learners',
       'Total no of people trained', 'Learners', 'Total'],
   },
@@ -204,11 +275,14 @@ const metrics = [
   // Called "Jobs created" on the Digital Skills pages, which is how the
   // programmes there report it. The key stays `graduates_employed`: it is the
   // coordinate every recorded figure and every sheet mapping points at, and it
-  // keeps this apart from `jobs_created`, which counts jobs inside the
-  // enterprises Venture Support backs rather than graduates finding work.
+  // keeps this apart from `jobs_created` in storage.
+  //
+  // Read as `jobs_created` everywhere jobs are reported (R&I feedback,
+  // 2026-12-14): MESTx showed two "Jobs created" cards side by side, one for
+  // these and one for the ventures', and they are one figure to a reader.
   {
     key: 'graduates_employed', displayOrder: 30, label: 'Jobs created', category: 'people',
-    unit: 'count', aggregation: 'sum', rollsUpToOrgTotal: true,
+    unit: 'count', aggregation: 'sum', rollsUpToOrgTotal: true, reportAs: 'jobs_created',
     allowedDimensions: PEOPLE_DIMS,
     aliases: ['Graduate employed(Freelance or Full-time)', 'Total Graduate employed(Freelance or Full-time)',
       'Total Number Employed', 'Employed'],
@@ -318,10 +392,13 @@ const metrics = [
     allowedDimensions: ['sector', 'region', 'venture_status', 'company'],
     aliases: ['Investment Promised', 'Funding committed', 'Committed'],
   },
+  // Off the Overview on 2026-12-14: nothing is recorded against it, and the
+  // EdTech Mondays impressions now carry the advocacy headline instead.
+  // Explicitly null, because the seed only ever sets fields.
   {
     key: 'edtech_advocacy', displayOrder: 98, label: 'EdTech advocacy initiatives',
     category: 'other', unit: 'count', aggregation: 'sum', rollsUpToOrgTotal: true,
-    headlineOrder: 6, headlineLabel: 'EdTech advocacy',
+    headlineOrder: null, headlineLabel: null,
     description:
       'Policy integrations, government partnerships, and ecosystem advocacy initiatives. DEFINITION TO CONFIRM — the previous dashboard quoted both "15 initiatives" and "24 active policy integrations" for this figure.',
     allowedDimensions: ['region'],
@@ -359,10 +436,14 @@ const metrics = [
     allowedDimensions: ['region'],
     aliases: ['Learning institutions using EdTech solutions/Number of schools (secondary, post-secondary) engaged'],
   },
+  // Read as `jobs_created` (R&I feedback, 2026-12-14): USL and the Fellowship
+  // report the people their ventures employ, the other partners the jobs, and
+  // the dashboard reports one jobs figure across them. No programme records
+  // both, so nothing is counted twice.
   {
     key: 'employees_hired', displayOrder: 100, label: 'Employees hired', category: 'enterprise',
-    unit: 'count', aggregation: 'sum',
-    description: 'People employed by the supported ventures. Distinct from jobs created, which the partner sheets report against the venture rather than the hire.',
+    unit: 'count', aggregation: 'sum', reportAs: 'jobs_created',
+    description: 'People employed by the supported ventures, reported as jobs created.',
     allowedDimensions: ['gender', 'inclusion', 'employment_type', 'cohort'],
     aliases: ['Employees hired', 'Employees Count'],
   },
@@ -447,8 +528,8 @@ const metrics = [
   },
   {
     key: 'impressions', displayOrder: 110, label: 'Impressions', category: 'social', unit: 'count', aggregation: 'sum',
-    // On the Overview headline row, in the slot venture acceleration held.
-    headlineOrder: 7, headlineLabel: 'Impressions',
+    // On the Overview headline row as the EdTech advocacy figure.
+    headlineOrder: 6, headlineLabel: 'EdTech Advocacy Impressions',
     allowedDimensions: SOCIAL_DIMS,
     aliases: ['Total Impression', 'Total Impressions', 'Impressions', 'Impression'],
   },
@@ -564,6 +645,33 @@ const dimensions = [
       { value: 'software-development', label: 'Software Development', aliases: ['SD', 'Softwared Development'], order: 2 },
       { value: 'web-development', label: 'Web Development', aliases: ['Web Dev'], order: 3 },
       { value: 'soronko-cohort', label: 'Soronko Cohort', aliases: ['SC'], order: 4 },
+    ],
+  },
+  {
+    // What people trained to do, across every training programme. Mostly
+    // derived from each programme's `profession` setting rather than recorded;
+    // the AI Startup Program records its own.
+    name: 'profession', label: 'Profession', isClosed: true,
+    values: [
+      { value: 'web-development', label: 'Web Development', order: 1 },
+      { value: 'digital-marketing', label: 'Digital Marketing', order: 2 },
+      { value: 'ai-startup', label: 'AI Startup', order: 3 },
+      { value: 'eit', label: 'EIT', order: 4 },
+      { value: 'web3', label: 'Web3', order: 5 },
+      { value: 'hospitality', label: 'Hospitality', order: 6 },
+      { value: 'smart-logistics', label: 'Smart Logistics (DIGILOGIC)', order: 7 },
+      { value: 'soronko-cohort', label: 'Soronko Cohort', order: 8 },
+      { value: 'unknown', label: 'Not recorded', order: 99 },
+    ],
+  },
+  {
+    // Early or growth stage, from where a programme sits under Venture
+    // Support. Derived, never recorded.
+    name: 'venture_support_stage', label: 'Stage', isClosed: true,
+    values: [
+      { value: 'early', label: 'Early stage', order: 1 },
+      { value: 'growth', label: 'Growth stage', order: 2 },
+      { value: 'unknown', label: 'Not recorded', order: 99 },
     ],
   },
   {

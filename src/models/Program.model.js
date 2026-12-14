@@ -64,6 +64,39 @@ const programSchema = new mongoose.Schema(
     // would be overwritten on the next sync, or worse, sit beside it as a
     // second answer to the same question.
     allowsManualEntry: { type: Boolean, default: true },
+
+    /**
+     * Which breakdown panels the page shows.
+     *
+     *   { show: { learners_total: ['gender', 'profession'] } }
+     *     Only these, and each one is built to add up to the figure on its
+     *     card: whatever a programme's split leaves out is shown as "Not
+     *     disclosed" (gender) or "Not recorded" (anything else), rather than
+     *     the panel quietly falling short of its headline.
+     *
+     *   { hide: ['enterprises_total:venture_status'] }
+     *     Everything recorded except these `metric:dimension` panels.
+     *
+     * Null shows every breakdown recorded, as it always has.
+     */
+    breakdowns: { type: mongoose.Schema.Types.Mixed, default: null },
+    // What this page calls a figure, where it differs from the metric's label.
+    cardLabels: { type: mongoose.Schema.Types.Mixed, default: null },
+    /**
+     * The profession a programme's learners trained in, for the
+     * "People trained by profession" panels.
+     *
+     *   { all: 'web3' }                        every learner, one profession
+     *   { track: { 'web-development': 'web-development' }, remainder: '…' }
+     *                                          read off the track split; what
+     *                                          it leaves out goes to `remainder`
+     *
+     * A programme with `profession` facts of its own uses those instead.
+     */
+    profession: { type: mongoose.Schema.Types.Mixed, default: null },
+    // Early or growth stage, on the two Venture Support groupings. Programmes
+    // under them inherit it.
+    ventureStage: { type: String, default: null },
   },
   { timestamps: true }
 );

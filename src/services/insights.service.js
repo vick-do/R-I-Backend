@@ -5,6 +5,9 @@ const Target = require('../models/Target.model');
 const { orgFigures, periodFilter, resolveTotalCore, resolveProgramIds } = require('./facts.service');
 const { signatureKey, slugifyName } = require('../utils/dimensions');
 const { memo } = require('../utils/memo');
+const { splitByProgramme } = require('./breakdowns.service');
+const { mergeTargets } = require('../utils/metricMerge');
+const catalogCache = require('./catalog.cache');
 
 /**
  * Derived views over the recorded facts: comparisons across programmes,
@@ -121,9 +124,10 @@ async function computeScorecard({ year } = {}) {
  * same reduction the organisation total uses, so the parts always add up to the
  * headline figure shown above them.
  *
- * With `groupBy` the query pins the signature to exactly that one dimension —
- * a programme that never recorded that breakdown is absent rather than being
- * represented by an unrelated total.
+ * With `groupBy`, an additive metric is split programme by programme and each
+ * split is topped up to that programme's figure, so every programme counted in
+ * the headline is in the chart and the chart adds up to the headline. An
+ * average keeps the old behaviour: only programmes that recorded the axis.
  */
 async function compare({ metricKey, year, from, to, groupBy = null }) {
   const metric = await Metric.findOne({ key: metricKey, isArchived: false });
@@ -153,6 +157,60 @@ async function compare({ metricKey, year, from, to, groupBy = null }) {
   const dimension = slugifyName(groupBy);
   if (!metric.allowedDimensions.includes(dimension)) {
     throw Object.assign(new Error(`"${metric.label}" cannot be broken down by ${groupBy}.`), { status: 422 });
+  }
+
+  /**
+   * One row per programme, each split along the axis and topped up to the
+   * programme's own figure — the one the headline above it counts — so the
+   * rows add up to the headline. Pre-MEST splits 759 of its 761 by gender;
+   * the other two are "Not disclosed" here, not missing. See
+   * breakdowns.service.
+   *
+   * Additive metrics only; an average has no remainder to show, and keeps the
+   * recorded split.
+   */
+  if (metric.aggregation === 'sum') {
+    const [allPrograms, allMetrics] = await Promise.all([catalogCache.programs(), catalogCache.metrics()]);
+    const holders = allPrograms.filter((p) => p.isReportable && !p.isArchived);
+    const figures = await orgFigures({ metrics: [metric], year, from, to });
+    const perProgram =
+      (
+        await splitByProgramme({
+          holders,
+          allPrograms,
+          metrics: [metric],
+          axes: { [metric.key]: [dimension] },
+          rolled: figures,
+          merges: mergeTargets(allMetrics, [metric]),
+          year,
+        })
+      )
+        .get(metric.key)
+        ?.get(dimension) ?? new Map();
+
+    const programById = new Map(holders.map((p) => [String(p._id), p]));
+    const grouped = [...perProgram.entries()]
+      .map(([programId, parts]) => {
+        const program = programById.get(programId);
+        const subtotal = [...parts.values()].reduce((sum, v) => sum + v, 0);
+        return {
+          pageKey: program?.pageKey ?? null,
+          name: program?.name ?? '',
+          total: subtotal,
+          segments: [...parts.entries()]
+            .map(([value, amount]) => ({ value, amount, share: subtotal ? amount / subtotal : null }))
+            .sort((a, b) => b.amount - a.amount),
+        };
+      })
+      .filter((row) => row.total > 0)
+      .sort((a, b) => b.total - a.total);
+
+    return {
+      metric: meta,
+      groupBy: dimension,
+      total: grouped.reduce((sum, row) => sum + row.total, 0),
+      rows: grouped,
+    };
   }
 
   const programs = await Program.find({ isReportable: true, isArchived: false })

@@ -173,8 +173,10 @@ async function getSummary(req, res, next) {
     // without one are untouched, and nothing here delays the response.
     const refresh = await sheetSync.refreshIfStale({ programIds });
 
+    const show = program.breakdowns?.show ?? null;
+
     const [summary, years, live] = await Promise.all([
-      facts.programSummary({ programIds, includeDescendants, year }),
+      facts.programSummary({ programIds, includeDescendants, year, show }),
       facts.availableYears({ programIds }),
       liveStatus(programIds, refresh),
     ]);
@@ -188,15 +190,14 @@ async function getSummary(req, res, next) {
      * programmes showed different cards from each other, so moving between
      * them meant re-reading the row each time to see what was there.
      *
-     * Named, the page shows exactly those, in catalog order, and a figure with
-     * nothing recorded still gets its card — empty. "Not reported" is a fact
-     * about the programme and worth showing; a card that silently disappears
-     * says nothing at all, and says it differently on every page.
+     * Named, the page shows those of them that have a figure, in catalog
+     * order. A named figure with nothing recorded is left off rather than
+     * shown as an empty card (R&I feedback, 2026-12-14).
      *
      * Nothing is hidden that a reader cannot reach: a figure left off the list
      * is still on the programme page that recorded it.
      */
-    const headline = await leadWith(program, summary.metrics);
+    const headline = presentAs(program, await leadWith(program, summary.metrics));
 
     sendSuccess(res, 200, {
       data: {
@@ -210,6 +211,9 @@ async function getSummary(req, res, next) {
           allowsManualEntry: (yearNode ? program : requested).allowsManualEntry !== false,
         },
         rolledUp: includeDescendants,
+        // The page names its panels, so the dashboard adds none of its own
+        // (the by-year columns) beside them.
+        curated: Boolean(show),
         // A year page reports one year, so the period control offers only it.
         availableYears: yearNode ? [yearNode.year] : years,
         metrics: headline,
@@ -222,26 +226,23 @@ async function getSummary(req, res, next) {
 }
 
 /**
- * An empty card: the figure is expected here and has not been reported.
+ * The page's own wording and panel list applied to the computed figures.
  *
- * Shaped exactly like a computed one so the page needs no second branch for
- * it — `total: null` is what every card already renders as a dash.
+ * `cardLabels` renames a figure on this page only — MESTx calls impressions
+ * "EdTech Advocacy Impressions" while EdTech Mondays keeps "Impressions".
+ * `breakdowns.hide` drops the `metric:dimension` panels it names.
  */
-function blankFigure(metric) {
-  return {
-    key: metric.key,
-    label: metric.label,
-    unit: metric.unit,
-    currency: metric.currency ?? null,
-    aggregation: metric.aggregation,
-    category: metric.category,
-    total: null,
-    basis: 'no_data',
-    derivedFrom: null,
-    programCount: 0,
-    breakdowns: [],
-    trend: null,
-  };
+function presentAs(program, metrics) {
+  const labels = program.cardLabels ?? {};
+  const hidden = new Set(program.breakdowns?.hide ?? []);
+
+  return metrics.map((metric) => ({
+    ...metric,
+    label: labels[metric.key] ?? metric.label,
+    breakdowns: hidden.size
+      ? metric.breakdowns.filter((b) => !hidden.has(`${metric.key}:${b.dimensions.join('+')}`))
+      : metric.breakdowns,
+  }));
 }
 
 /** The cards a page shows, when it names them. */
@@ -254,9 +255,13 @@ async function leadWith(program, computed) {
 
   // Read from the catalog rather than from the list itself, so the row stays
   // in displayOrder — the order every other card row on the dashboard uses.
+  //
+  // A named figure with nothing recorded gets no card. These used to show as
+  // an empty card reading "—"; the R&I team asked for them to come off
+  // (2026-12-14), so a page shows only what its programmes have reported.
   return (await catalog.metrics())
-    .filter((metric) => wanted.has(metric.key))
-    .map((metric) => byKey.get(metric.key) ?? blankFigure(metric));
+    .filter((metric) => wanted.has(metric.key) && byKey.get(metric.key)?.total != null)
+    .map((metric) => byKey.get(metric.key));
 }
 
 /** GET /api/v1/facts/history — every version behind one number. */

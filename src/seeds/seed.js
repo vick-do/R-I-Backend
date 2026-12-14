@@ -47,6 +47,10 @@ async function seedPrograms() {
       // rather than reappearing on the next seed.
       isArchived: spec.isArchived ?? false,
       allowsManualEntry: spec.allowsManualEntry ?? true,
+      breakdowns: spec.breakdowns ?? null,
+      cardLabels: spec.cardLabels ?? null,
+      profession: spec.profession ?? null,
+      ventureStage: spec.ventureStage ?? null,
     };
 
     const existing = await Program.findOne({ pageKey: spec.pageKey });

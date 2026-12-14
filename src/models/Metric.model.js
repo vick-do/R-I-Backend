@@ -48,6 +48,17 @@ const metricSchema = new mongoose.Schema(
     // Alternative spellings seen in spreadsheets, used by the importer's
     // auto-suggest, e.g. "Total Impression" / "Impressions" → `impressions`.
     aliases: { type: [String], default: [] },
+    /**
+     * Another metric's key that this one is read as.
+     *
+     * Facts stay stored under their own key, because that is the coordinate
+     * every sheet mapping and import writes to. They are counted under the
+     * named metric wherever it is asked for: "Employees hired" at USL and the
+     * graduates GROW placed in work are both reported as Jobs created. Nothing
+     * merges when only this metric is asked for, so a view that wants it by
+     * itself — the training funnel's last stage — still has it.
+     */
+    reportAs: { type: String, trim: true, default: null },
     isArchived: { type: Boolean, default: false },
   },
   { timestamps: true }

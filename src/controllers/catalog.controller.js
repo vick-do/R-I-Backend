@@ -138,7 +138,21 @@ async function updateMetric(req, res, next) {
 
 async function listDimensions(_req, res, next) {
   try {
-    const dimensions = [...(await catalog.dimensions())].sort((a, b) => a.name.localeCompare(b.name));
+    // `programme` is an axis the breakdowns can be drawn along (jobs created by
+    // programme) but is never recorded, so it has no catalog entry. Its values
+    // are the programmes themselves, built here so a renamed programme is
+    // never charted under its old name.
+    const programs = await catalog.programs();
+    const programme = {
+      name: 'programme',
+      label: 'Programme',
+      isClosed: true,
+      values: programs
+        .filter((p) => p.isReportable)
+        .map((p, i) => ({ value: p.pageKey, label: p.name, aliases: [], order: i + 1 })),
+    };
+
+    const dimensions = [...(await catalog.dimensions()), programme].sort((a, b) => a.name.localeCompare(b.name));
     sendSuccess(res, 200, { data: { dimensions } });
   } catch (err) {
     next(err);
